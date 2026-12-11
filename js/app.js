@@ -15,7 +15,7 @@
     }
   }
   let state = load();
-  const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
+  const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} };
 
   // ───────────── Helpers ─────────────
   const $app = document.getElementById("app");
@@ -113,6 +113,25 @@
       if (p.firstTry) firstTry++;
     });
     return { total: qs.length, attempted, solved, firstTry, acc: attempted ? Math.round((firstTry / attempted) * 100) : 0 };
+  }
+
+  // In-page confirm dialog (native confirm() is blocked in some embeds).
+  function askConfirm(message, okLabel = "Yes") {
+    return new Promise((resolve) => {
+      const wrap = document.createElement("div");
+      wrap.className = "modal";
+      wrap.innerHTML = `<div class="panel modal-box" role="dialog" aria-modal="true">
+          <p style="margin:0 0 18px">${esc(message)}</p>
+          <div class="row"><span class="spacer"></span>
+            <button class="btn ghost" data-a="0">Cancel</button>
+            <button class="btn primary" data-a="1">${esc(okLabel)}</button></div></div>`;
+      const done = (v) => { wrap.remove(); document.removeEventListener("keydown", onKey, true); resolve(v); };
+      const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(false); } };
+      wrap.addEventListener("click", (e) => { if (e.target === wrap) done(false); const a = e.target.closest("[data-a]"); if (a) done(a.dataset.a === "1"); });
+      document.addEventListener("keydown", onKey, true);
+      document.body.appendChild(wrap);
+      wrap.querySelector('[data-a="1"]').focus();
+    });
   }
 
   // ───────────── Router ─────────────
@@ -429,6 +448,7 @@
     };
 
     document.onkeydown = (e) => {
+      if (document.querySelector(".modal")) return;
       const typing = e.target.tagName === "INPUT" || e.target.tagName === "SELECT";
       if (e.key === "Enter") { e.preventDefault(); ui.submitted ? go(1) : submit(); return; }
       if (typing) return;
@@ -593,12 +613,14 @@
     const nx = document.getElementById("t-next"); if (nx) nx.onclick = () => goTo(test.idx + 1);
     const confirmFinish = () => {
       const unanswered = test.ids.filter((id) => test.answers[id] === undefined || test.answers[id] === "").length;
-      if (!unanswered || confirm(`You have ${unanswered} unanswered question(s). Submit anyway?`)) finishTest();
+      if (!unanswered) return finishTest();
+      askConfirm(`You have ${unanswered} unanswered question(s). Submit anyway?`, "Submit").then((ok) => ok && finishTest());
     };
     document.getElementById("t-finish").onclick = confirmFinish;
     const f2 = document.getElementById("t-finish2"); if (f2) f2.onclick = confirmFinish;
 
     document.onkeydown = (e) => {
+      if (document.querySelector(".modal")) return;
       if (e.key === "Enter") { e.preventDefault(); test.idx < test.ids.length - 1 ? goTo(test.idx + 1) : confirmFinish(); return; }
       if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
       if (/^[1-6]$/.test(e.key) && q.type === "mcq" && +e.key <= q.options.length) { test.answers[q.id] = +e.key - 1; redraw(); }
@@ -729,9 +751,9 @@
       </div>`;
 
     document.getElementById("reset").onclick = () => {
-      if (confirm("This deletes all your progress, bookmarks and test history. Continue?")) {
-        state = defaultState(); save(); renderStats();
-      }
+      askConfirm("This deletes all your progress, bookmarks and test history. Continue?", "Reset").then((ok) => {
+        if (ok) { state = defaultState(); save(); renderStats(); }
+      });
     };
   }
 
